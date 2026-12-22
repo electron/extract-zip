@@ -221,15 +221,23 @@ jobs:
       # here with SIGILL instead of on users' machines (#38). Test files are
       # run directly rather than via `node --test`, whose child processes
       # would escape qemu.
+      # This runs inside a Debian container, not on the runner: ubuntu-latest
+      # (26.04) installs the amd64v3 package variant, so its own glibc /
+      # libstdc++ use AVX2/BMI2 and node dies with SIGILL in ld.so under
+      # -cpu Westmere before our .node is ever loaded. Debian's userland (and
+      # the official node binary) are baseline x86-64, so the only code that
+      # can trip the CPU model here is ours.
       - name: Test on a baseline x86-64 CPU (qemu Westmere)
         if: matrix.name == 'linux-x64-gnu'
         shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-user
-          for f in test/*.test.js; do
-            qemu-x86_64 -cpu Westmere "$(command -v node)" "$f"
-          done
+          docker run --rm -v "$PWD:/build" -w /build node:22-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298 bash -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends qemu-user >/dev/null
+            for f in test/*.test.js; do
+              qemu-x86_64 -cpu Westmere "$(command -v node)" "$f"
+            done
+          '
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
