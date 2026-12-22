@@ -92,15 +92,15 @@ jobs:
           # arm-gnueabihf prebuild (and cross-compiles zlib-ng) below.
           - name: linux-x64-gnu
             os: ubuntu-latest
-            build: |
-              # zlib-ng's C sources are built by the cc/cmake crates with the
-              # runner's own gcc (napi-cross's TARGET_CC is ignored when host ==
-              # target). Ubuntu 26.04's gcc defaults to -march=x86-64-v3, which
-              # baked AVX2/BMI2 into the generic inflate path and SIGILLs on
-              # older CPUs (#38). Pin the baseline; zlib-ng still compiles its
-              # runtime-dispatched SSE/AVX2 kernels with their own -m flags.
-              export CFLAGS_x86_64_unknown_linux_gnu="-march=x86-64 -mtune=generic"
-              yarn napi build --platform --release --esm --output-dir . --target x86_64-unknown-linux-gnu --use-napi-cross --js binding.js --dts binding.d.ts
+            # zlib-ng's C sources are built by the cc/cmake crates with the
+            # runner's own gcc (napi-cross's TARGET_CC is ignored when host ==
+            # target). Ubuntu 26.04's gcc defaults to -march=x86-64-v3, which
+            # baked AVX2/BMI2 into the generic inflate path and SIGILLs on
+            # older CPUs (#38). Pin the baseline; zlib-ng still compiles its
+            # runtime-dispatched SSE/AVX2 kernels with their own -m flags.
+            # Exported job-wide (see `env` below), not in the build step.
+            cflags_x86_64_gnu: -march=x86-64 -mtune=generic
+            build: yarn napi build --platform --release --esm --output-dir . --target x86_64-unknown-linux-gnu --use-napi-cross --js binding.js --dts binding.d.ts
             artifact: index.linux-x64-gnu.node
 
           - name: linux-arm64-gnu
@@ -165,6 +165,14 @@ jobs:
               yarn napi build --platform --release --esm --output-dir . --target armv7-unknown-linux-gnueabihf --use-napi-cross --js binding.js --dts binding.d.ts
             artifact: index.linux-arm-gnueabihf.node
 
+    # Set at job level so Swatinem/rust-cache sees it when computing its key:
+    # it hashes CFLAGS* env vars, while libz-ng-sys's build script (cmake
+    # crate) emits no rerun-if-env-changed for it, so a cache built with other
+    # flags would otherwise be restored and its libz-ng.a reused as-is. Empty
+    # for every other entry; rust-cache skips empty values, so their keys are
+    # unchanged.
+    env:
+      CFLAGS_x86_64_unknown_linux_gnu: ${{ matrix.cflags_x86_64_gnu }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
