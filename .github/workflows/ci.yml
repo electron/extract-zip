@@ -40,6 +40,13 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    # rustsec/audit-check publishes a "Security audit" check run whenever
+    # cargo-audit reports anything (vulnerabilities or warnings such as a
+    # yanked crate). On push (the Release workflow) it fails the job if it
+    # can't create that check; on pull_request it only logs the report.
+    permissions:
+      contents: read
+      checks: write # for rustsec/audit-check's "Security audit" check run
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
