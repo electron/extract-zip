@@ -92,6 +92,14 @@ jobs:
           # arm-gnueabihf prebuild (and cross-compiles zlib-ng) below.
           - name: linux-x64-gnu
             os: ubuntu-latest
+            # zlib-ng's C sources are built by the cc/cmake crates with the
+            # runner's own gcc (napi-cross's TARGET_CC is ignored when host ==
+            # target). Ubuntu 26.04's gcc defaults to -march=x86-64-v3, which
+            # baked AVX2/BMI2 into the generic inflate path and SIGILLs on
+            # older CPUs (#38). Pin the baseline; zlib-ng still compiles its
+            # runtime-dispatched SSE/AVX2 kernels with their own -m flags.
+            # Exported job-wide (see `env` below), not in the build step.
+            cflags_x86_64_gnu: -march=x86-64 -mtune=generic
             build: yarn napi build --platform --release --esm --output-dir . --target x86_64-unknown-linux-gnu --use-napi-cross --js binding.js --dts binding.d.ts
             artifact: index.linux-x64-gnu.node
 
@@ -157,6 +165,14 @@ jobs:
               yarn napi build --platform --release --esm --output-dir . --target armv7-unknown-linux-gnueabihf --use-napi-cross --js binding.js --dts binding.d.ts
             artifact: index.linux-arm-gnueabihf.node
 
+    # Set at job level so Swatinem/rust-cache sees it when computing its key:
+    # it hashes CFLAGS* env vars, while libz-ng-sys's build script (cmake
+    # crate) emits no rerun-if-env-changed for it, so a cache built with other
+    # flags would otherwise be restored and its libz-ng.a reused as-is. Empty
+    # for every other entry; rust-cache skips empty values, so their keys are
+    # unchanged.
+    env:
+      CFLAGS_x86_64_unknown_linux_gnu: ${{ matrix.cflags_x86_64_gnu }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -207,6 +223,29 @@ jobs:
       - name: Smoke test (native targets only)
         if: ${{ !matrix.docker && !matrix.cross && (!contains(matrix.name, 'arm64') || contains(matrix.os, 'arm') || matrix.os == 'macos-latest') }}
         run: yarn test
+
+      # Re-run the test suite (which extracts DEFLATED archives) under a
+      # pre-AVX2/BMI2 CPU model so a prebuild that assumes x86-64-v3 fails
+      # here with SIGILL instead of on users' machines (#38). Test files are
+      # run directly rather than via `node --test`, whose child processes
+      # would escape qemu.
+      # This runs inside a Debian container, not on the runner: ubuntu-latest
+      # (26.04) installs the amd64v3 package variant, so its own glibc /
+      # libstdc++ use AVX2/BMI2 and node dies with SIGILL in ld.so under
+      # -cpu Westmere before our .node is ever loaded. Debian's userland (and
+      # the official node binary) are baseline x86-64, so the only code that
+      # can trip the CPU model here is ours.
+      - name: Test on a baseline x86-64 CPU (qemu Westmere)
+        if: matrix.name == 'linux-x64-gnu'
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD:/build" -w /build node:22-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298 bash -ec '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends qemu-user >/dev/null
+            for f in test/*.test.js; do
+              qemu-x86_64 -cpu Westmere "$(command -v node)" "$f"
+            done
+          '
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
